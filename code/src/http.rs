@@ -34,10 +34,12 @@ pub fn field(head: &[u8], name: &str) -> Option<String> {
     None
 }
 
-/// `Lunch.localhost:7600` is for the laptop called `lunch`.
-pub fn name_in(host: &str) -> Option<String> {
+/// `Lunch.localhost:7600` is for the laptop called `lunch`, if our
+/// servers are known as `localhost`.
+pub fn name_in(host: &str, domain: &str) -> Option<String> {
     let host = host.split(':').next()?.to_ascii_lowercase();
-    host.strip_suffix(".localhost").map(str::to_string)
+    let name = host.strip_suffix(domain)?.strip_suffix('.')?;
+    Some(name.to_string())
 }
 
 /// A browser that wants to show a page to a person, and has not seen our
@@ -77,9 +79,9 @@ mod tests {
     fn who_is_meant() {
         let head = b"GET / HTTP/1.1\r\nhOST: Lunch.localhost:7600\r\n\r\nx: y";
         let host = field(head, "host").unwrap();
-        assert_eq!(name_in(&host).unwrap(), "lunch");
+        assert_eq!(name_in(&host, "localhost").unwrap(), "lunch");
         assert_eq!(field(head, "x"), None);
-        assert_eq!(name_in("localhost:7600"), None);
-        assert_eq!(name_in("lunch.example.org"), None);
+        assert_eq!(name_in("localhost:7600", "localhost"), None);
+        assert_eq!(name_in("lunch.example.org", "localhost"), None);
     }
 }

@@ -26,6 +26,8 @@ struct Desk {
     paper: Arc<ServerConfig>,
     /// Print what passes through our hands.
     show: bool,
+    /// What comes after the name of a laptop, such as `localhost`.
+    domain: String,
 }
 
 #[derive(Clone)]
@@ -35,7 +37,7 @@ struct Laptop {
     own_lock: bool,
 }
 
-pub fn run(address: &str, show: bool) -> io::Result<()> {
+pub fn run(address: &str, domain: &str, show: bool) -> io::Result<()> {
     let laptops = TcpListener::bind((address, 7400))?;
     let visitors = TcpListener::bind((address, 7643))?;
     let paper = lock::paper("server")?;
@@ -46,6 +48,7 @@ pub fn run(address: &str, show: bool) -> io::Result<()> {
         laptops: Mutex::default(),
         paper,
         show,
+        domain: domain.to_string(),
     };
     thread::scope(|s| {
         s.spawn(|| {
@@ -106,7 +109,7 @@ impl Desk {
             println!("server: {name} has called again");
             old.rope.hang_up();
         }
-        println!("server: https://{name}.localhost:7643 is open");
+        println!("server: https://{name}.{}:7643 is open", self.domain);
 
         // a laptop announces no visitors, so this waits until the rope breaks
         for _ in news {}
@@ -139,7 +142,7 @@ impl Desk {
         drop(door);
 
         let (host, heard) = wanted?;
-        let name = http::name_in(&host.unwrap_or_default());
+        let name = http::name_in(&host.unwrap_or_default(), &self.domain);
         self.let_in(&visitor, &name.unwrap_or_default(), &heard)
     }
 

@@ -20,6 +20,8 @@ struct Wish {
     page: u16,
     /// Address and port of every server that we call.
     servers: Vec<(String, u16)>,
+    /// The name that must stand on the paper of the server.
+    domain: String,
     /// Name and password for the visitors, such as `meera:mango`.
     ask: Option<String>,
     /// The paper for our own lock, if the server is not to read anything.
@@ -32,6 +34,7 @@ impl Wish {
         let mut wish = Wish {
             name: name.into(),
             page,
+            domain: "localhost".into(),
             servers: vec![("127.0.0.1".into(), 7400)],
             ask: None,
             own_lock: None,
@@ -39,6 +42,10 @@ impl Wish {
         for two in more.chunks(2) {
             match two {
                 ["via", "road"] => wish.servers[0].1 = 7399,
+                ["at", domain] => {
+                    wish.servers = vec![(domain.to_string(), 7400)];
+                    wish.domain = domain.to_string();
+                }
                 ["and", "two"] => wish.servers.push(("::1".into(), 7400)),
                 ["ask", who] => wish.ask = Some(who.to_string()),
                 ["own", "lock"] => wish.own_lock = Some(lock::paper("laptop")?),
@@ -112,7 +119,7 @@ fn call(
 ) -> io::Result<Receiver<Strand>> {
     let line = TcpStream::connect((address.as_str(), *port))?;
     rope::prepare(&line)?;
-    let line = Locked::caller(line, "localhost")?;
+    let line = Locked::caller(line, &wish.domain)?;
     let own_lock = if wish.own_lock.is_some() {
         " own-lock"
     } else {

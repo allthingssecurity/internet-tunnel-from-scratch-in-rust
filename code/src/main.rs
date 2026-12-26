@@ -18,8 +18,9 @@ fn main() {
     let result = match words.as_slice() {
         ["page"] => page::serve(7500, page::LUNCH),
         ["page", "garden"] => page::serve(7501, page::GARDEN),
-        ["server"] => server::run(false),
-        ["server", "show"] => server::run(true),
+        ["server"] => server::run("127.0.0.1", false),
+        ["server", "show"] => server::run("127.0.0.1", true),
+        ["server", "two"] => server::run("::1", false),
         ["laptop", name, page, more @ ..] => laptop::run(name, page, more),
         ["crowd", many] => crowd::run(many),
         ["secret", name] => secret::make(name),

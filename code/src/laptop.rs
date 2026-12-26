@@ -18,8 +18,8 @@ struct Wish {
     name: String,
     /// The port of your page.
     page: u16,
-    /// The port on which the server is called.
-    server: u16,
+    /// Address and port of every server that we call.
+    servers: Vec<(String, u16)>,
     /// Name and password for the visitors, such as `meera:mango`.
     ask: Option<String>,
     /// The paper for our own lock, if the server is not to read anything.
@@ -32,13 +32,14 @@ impl Wish {
         let mut wish = Wish {
             name: name.into(),
             page,
-            server: 7400,
+            servers: vec![("127.0.0.1".into(), 7400)],
             ask: None,
             own_lock: None,
         };
         for two in more.chunks(2) {
             match two {
-                ["via", "road"] => wish.server = 7399,
+                ["via", "road"] => wish.servers[0].1 = 7399,
+                ["and", "two"] => wish.servers.push(("::1".into(), 7400)),
                 ["ask", who] => wish.ask = Some(who.to_string()),
                 ["own", "lock"] => wish.own_lock = Some(lock::paper("laptop")?),
                 _ => return Err(io::Error::other("I don't know this wish")),
@@ -62,32 +63,54 @@ pub fn run(name: &str, page: &str, more: &[&str]) -> io::Result<()> {
         }
     });
 
+    for server in wish.servers.clone() {
+        let (wish, secret) = (wish.clone(), secret.clone());
+        let diary = diary.clone();
+        thread::spawn(move || keep(&server, &wish, &secret, &diary));
+    }
+    loop {
+        thread::park(); // the other threads do the work
+    }
+}
+
+/// Keep a rope to one server, and call again whenever it breaks.
+fn keep(
+    server: &(String, u16),
+    wish: &Arc<Wish>,
+    secret: &str,
+    diary: &Arc<Diary>,
+) {
+    let (name, address) = (&wish.name, &server.0);
     let mut pause = 1;
     loop {
-        match call(&wish, &secret) {
+        match call(server, wish, secret) {
             Ok(news) => {
-                println!("laptop: https://{name}.localhost:7643 is open");
+                println!("laptop: {name} is open at {address}");
                 let start = Instant::now();
                 for strand in news {
                     let (wish, diary) = (wish.clone(), diary.clone());
                     thread::spawn(move || open(strand, &wish, &diary));
                 }
-                println!("laptop: the rope is broken");
+                println!("laptop: the rope to {address} is broken");
                 if start.elapsed() > Duration::from_secs(60) {
                     pause = 1;
                 }
             }
-            Err(why) => println!("laptop: {why}"),
+            Err(why) => println!("laptop: {address}: {why}"),
         }
-        println!("laptop: I call again in {pause} s");
+        println!("laptop: I call {address} again in {pause} s");
         thread::sleep(Duration::from_secs(pause) + a_little());
         pause = (pause * 2).min(30);
     }
 }
 
 /// Call the server, ask for the name, and solve the riddle.
-fn call(wish: &Wish, secret: &str) -> io::Result<Receiver<Strand>> {
-    let line = TcpStream::connect(("127.0.0.1", wish.server))?;
+fn call(
+    (address, port): &(String, u16),
+    wish: &Wish,
+    secret: &str,
+) -> io::Result<Receiver<Strand>> {
+    let line = TcpStream::connect((address.as_str(), *port))?;
     rope::prepare(&line)?;
     let line = Locked::caller(line, "localhost")?;
     let own_lock = if wish.own_lock.is_some() {

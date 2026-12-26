@@ -35,11 +35,11 @@ struct Laptop {
     own_lock: bool,
 }
 
-pub fn run(show: bool) -> io::Result<()> {
-    let laptops = TcpListener::bind("127.0.0.1:7400")?;
-    let visitors = TcpListener::bind("127.0.0.1:7643")?;
+pub fn run(address: &str, show: bool) -> io::Result<()> {
+    let laptops = TcpListener::bind((address, 7400))?;
+    let visitors = TcpListener::bind((address, 7643))?;
     let paper = lock::paper("server")?;
-    println!("server: open for laptops and visitors");
+    println!("server: open for laptops and visitors at {address}");
 
     let desk = Desk {
         door: Mutex::default(),

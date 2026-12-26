@@ -1,21 +1,22 @@
-//! A ready-made page at http://localhost:7500. It stands for whatever you have on your laptop.
+//! Two ready-made pages. They stand for whatever you have on your laptop.
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-const LUNCH: &str = include_str!("../web/lunch.html");
+pub const LUNCH: &str = include_str!("../web/lunch.html");
+pub const GARDEN: &str = include_str!("../web/garden.html");
 
-pub fn serve() -> io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:7500")?;
-    println!("your page is at http://localhost:7500");
+pub fn serve(port: u16, text: &'static str) -> io::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    println!("your page is at http://localhost:{port}");
     for browser in listener.incoming().flatten() {
         // a browser may open a second line and say nothing on it
-        std::thread::spawn(move || answer(&browser));
+        std::thread::spawn(move || answer(&browser, text));
     }
     Ok(())
 }
 
-fn answer(mut browser: &TcpStream) -> io::Result<()> {
+fn answer(mut browser: &TcpStream, text: &str) -> io::Result<()> {
     browser.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut lines = BufReader::new(browser).lines();
     let Some(first) = lines.next().transpose()? else {
@@ -28,7 +29,7 @@ fn answer(mut browser: &TcpStream) -> io::Result<()> {
     if first.starts_with("GET /film ") {
         return film(browser);
     }
-    browser.write_all(reply(&first).as_bytes())
+    browser.write_all(reply(&first, text).as_bytes())
 }
 
 /// Fifty million bytes, as a stand-in for the film of your holiday.
@@ -45,9 +46,9 @@ fn film(mut browser: &TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-fn reply(first: &str) -> String {
+fn reply(first: &str, text: &str) -> String {
     let (status, body) = match first.starts_with("GET / ") {
-        true => ("200 OK", LUNCH),
+        true => ("200 OK", text),
         false => ("404 Not Found", "there is only one page here\n"),
     };
     format!(
@@ -63,7 +64,9 @@ mod tests {
 
     #[test]
     fn one_page_and_nothing_else() {
-        assert!(reply("GET / HTTP/1.1").contains("Lunch on Friday"));
-        assert!(reply("GET /secret HTTP/1.1").starts_with("HTTP/1.1 404"));
+        assert!(reply("GET / HTTP/1.1", LUNCH).contains("Lunch on Friday"));
+        assert!(
+            reply("GET /secret HTTP/1.1", LUNCH).starts_with("HTTP/1.1 404")
+        );
     }
 }

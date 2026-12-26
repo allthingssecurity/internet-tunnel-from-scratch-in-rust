@@ -25,7 +25,24 @@ fn answer(mut browser: &TcpStream) -> io::Result<()> {
     if first.starts_with("GET / ") {
         println!("somebody is looking at your page");
     }
+    if first.starts_with("GET /film ") {
+        return film(browser);
+    }
     browser.write_all(reply(&first).as_bytes())
+}
+
+/// Fifty million bytes, as a stand-in for the film of your holiday.
+fn film(mut browser: &TcpStream) -> io::Result<()> {
+    println!("somebody has started the film");
+    write!(
+        browser,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+         Content-Length: 50000000\r\nConnection: close\r\n\r\n"
+    )?;
+    for _ in 0..5000 {
+        browser.write_all(&[b'.'; 10_000])?;
+    }
+    Ok(())
 }
 
 fn reply(first: &str) -> String {

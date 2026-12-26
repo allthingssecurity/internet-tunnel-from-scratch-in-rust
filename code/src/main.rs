@@ -1,8 +1,7 @@
-mod copy;
 mod laptop;
-mod note;
 mod page;
 mod road;
+mod rope;
 mod server;
 
 fn main() {

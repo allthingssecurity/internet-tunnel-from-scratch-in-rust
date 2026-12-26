@@ -1,5 +1,5 @@
 //! Two ready-made pages. They stand for whatever you have on your laptop.
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -18,11 +18,25 @@ pub fn serve(port: u16, text: &'static str) -> io::Result<()> {
 
 fn answer(mut browser: &TcpStream, text: &str) -> io::Result<()> {
     browser.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut lines = BufReader::new(browser).lines();
-    let Some(first) = lines.next().transpose()? else {
-        return Ok(());
-    };
-    while lines.next().transpose()?.is_some_and(|l| !l.is_empty()) {}
+    let mut reader = BufReader::new(browser);
+    let mut first = String::new();
+    reader.read_line(&mut first)?;
+    let mut length = 0;
+    loop {
+        let mut field = String::new();
+        if reader.read_line(&mut field)? == 0 || field.trim().is_empty() {
+            break;
+        }
+        if let Some(n) = field.to_lowercase().strip_prefix("content-length:") {
+            length = n.trim().parse().unwrap_or(0);
+        }
+    }
+    if first.starts_with("POST /paid ") && length <= 1000 {
+        let mut order = vec![0; length];
+        reader.read_exact(&mut order)?;
+        println!("paid: {}", String::from_utf8_lossy(&order));
+        return browser.write_all(b"HTTP/1.1 200 OK\r\n\r\nthank you\n");
+    }
     if first.starts_with("GET / ") {
         println!("somebody is looking at your page");
     }

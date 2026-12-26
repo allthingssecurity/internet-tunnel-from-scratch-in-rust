@@ -3,6 +3,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::thread;
 
+use crate::diary::Diary;
 use crate::line::{Line, join};
 use crate::rope::{Rope, Strand};
 use crate::{http, note};
@@ -19,14 +20,22 @@ pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
     }
     let (_rope, news) = Rope::new(Arc::new(line), 1);
     println!("laptop: your page is at http://{name}.localhost:7600");
+    let diary = Arc::new(Diary::default());
+    let to_show = diary.clone();
+    thread::spawn(move || {
+        if let Err(why) = to_show.serve(page) {
+            println!("laptop: no diary: {why}");
+        }
+    });
     for strand in news {
-        thread::spawn(move || serve(&strand, page));
+        let diary = diary.clone();
+        thread::spawn(move || serve(&strand, page, &diary));
     }
     Err(io::Error::other("the rope is broken"))
 }
 
-/// One visitor: connect the strand to the page.
-fn serve(strand: &Strand, page: u16) -> io::Result<()> {
+/// One visitor: connect the strand to the page, and write it down.
+fn serve(strand: &Strand, page: u16, diary: &Diary) -> io::Result<()> {
     let Ok(page) = TcpStream::connect(("127.0.0.1", page)) else {
         let text = "The laptop is on the line, but its page is not running.\n";
         let answer = http::answer("502 Bad Gateway", "", text);
@@ -34,6 +43,6 @@ fn serve(strand: &Strand, page: u16) -> io::Result<()> {
         strand.finish();
         return Ok(());
     };
-    join(strand, &page);
+    join(&diary.note(strand), &page);
     Ok(())
 }

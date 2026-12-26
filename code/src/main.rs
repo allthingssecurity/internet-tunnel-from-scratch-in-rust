@@ -1,3 +1,4 @@
+mod diary;
 mod http;
 mod laptop;
 mod line;

@@ -1,25 +1,18 @@
 use std::io;
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::diary::Diary;
 use crate::line::{Line, join};
-use crate::rope::{Rope, Strand};
+use crate::rope::{self, Rope, Strand};
 use crate::{http, note};
 
-/// Call the server, ask for a name, and serve everybody who comes.
+/// Serve everybody who comes, and call again whenever the rope breaks.
 pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
     let page = page.parse().map_err(|_| io::Error::other("which port?"))?;
-    let line = TcpStream::connect(("127.0.0.1", port))?;
-    line.set_nodelay(true)?;
-    note::write(&line, name)?;
-    let said = note::read(&line)?;
-    if said != "ok" {
-        return Err(io::Error::other(said));
-    }
-    let (_rope, news) = Rope::new(Arc::new(line), 1);
-    println!("laptop: your page is at http://{name}.localhost:7600");
     let diary = Arc::new(Diary::default());
     let to_show = diary.clone();
     thread::spawn(move || {
@@ -27,11 +20,46 @@ pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
             println!("laptop: no diary: {why}");
         }
     });
-    for strand in news {
-        let diary = diary.clone();
-        thread::spawn(move || serve(&strand, page, &diary));
+
+    let mut pause = 1;
+    loop {
+        match call(name, port) {
+            Ok(news) => {
+                println!("laptop: http://{name}.localhost:7600 is open");
+                let start = Instant::now();
+                for strand in news {
+                    let diary = diary.clone();
+                    thread::spawn(move || serve(&strand, page, &diary));
+                }
+                println!("laptop: the rope is broken");
+                if start.elapsed() > Duration::from_secs(60) {
+                    pause = 1;
+                }
+            }
+            Err(why) => println!("laptop: {why}"),
+        }
+        println!("laptop: I call again in {pause} s");
+        thread::sleep(Duration::from_secs(pause) + a_little());
+        pause = (pause * 2).min(30);
     }
-    Err(io::Error::other("the rope is broken"))
+}
+
+/// Call the server and ask for the name.
+fn call(name: &str, port: u16) -> io::Result<Receiver<Strand>> {
+    let line = TcpStream::connect(("127.0.0.1", port))?;
+    rope::prepare(&line)?;
+    note::write(&line, name)?;
+    let said = note::read(&line)?;
+    if said != "ok" {
+        return Err(io::Error::other(said));
+    }
+    Ok(Rope::new(Arc::new(line), 1).1)
+}
+
+/// Up to half a second, different every time.
+fn a_little() -> Duration {
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+    Duration::from_nanos(now.subsec_nanos() as u64 / 2)
 }
 
 /// One visitor: connect the strand to the page, and write it down.

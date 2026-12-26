@@ -6,7 +6,7 @@ use std::thread;
 
 use crate::line::{Line, join};
 use crate::rope::Rope;
-use crate::{http, note};
+use crate::{http, note, rope};
 
 /// Every laptop that is on the line, by its name.
 #[derive(Default)]
@@ -36,7 +36,7 @@ pub fn run() -> io::Result<()> {
 impl Desk {
     /// A laptop calls and says which name it wants.
     fn laptop(&self, line: TcpStream) -> io::Result<()> {
-        line.set_nodelay(true)?;
+        rope::prepare(&line)?;
         let name = note::read(&line)?;
         if !good_name(&name) {
             return note::write(&line, "please use a to z, 0 to 9 and -");

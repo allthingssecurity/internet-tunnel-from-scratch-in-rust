@@ -2,25 +2,40 @@
 //! description of yamux: github.com/hashicorp/yamux, spec.md
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use crate::line::{Line, read_exact};
 
 /// How much may be on its way to a visitor who has not read anything yet.
 pub const ALLOWANCE: u32 = 256 * 1024;
+/// Every side sends a ping this often.
+const BEAT: Duration = Duration::from_secs(2);
+/// After so much silence the rope counts as broken.
+const SILENCE: Duration = Duration::from_secs(6);
 /// The largest piece that goes on one slip.
 const PIECE: usize = 16 * 1024;
 
 // what kind of slip it is
 const DATA: u8 = 0;
 const MORE: u8 = 1;
+const PING: u8 = 2;
 // marks on a slip
 const NEW: u16 = 1;
 const WELCOME: u16 = 2;
 const FINISHED: u16 = 4;
 const BROKEN: u16 = 8;
+
+/// Get a new line ready: no waiting for more letters before a small slip
+/// goes out, and an error instead of endless silence.
+pub fn prepare(line: &TcpStream) -> io::Result<()> {
+    line.set_nodelay(true)?;
+    line.set_read_timeout(Some(SILENCE))?;
+    line.set_write_timeout(Some(SILENCE))
+}
 
 /// The first twelve bytes of every slip.
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -88,7 +103,7 @@ pub struct Rope {
 }
 
 impl Rope {
-    /// Start two threads, one that writes and one that reads. New visitors
+    /// Start three threads: one writes, one reads, one sends pings. New visitors
     /// that the other side announces come out of the receiver.
     /// `first` is 1 for the side that has called, and 2 for the other.
     pub fn new(
@@ -117,7 +132,21 @@ impl Rope {
             line.hang_up();
             reader.cut();
         });
+        let beat = rope.clone();
+        thread::spawn(move || {
+            for number in 0.. {
+                thread::sleep(BEAT);
+                if beat.is_broken() {
+                    break;
+                }
+                beat.send(PING, NEW, 0, number, &[]);
+            }
+        });
         (rope, news)
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.visitors.lock().unwrap().is_none()
     }
 
     /// Announce a new visitor to the other side.
@@ -172,8 +201,11 @@ impl Rope {
             let mut head = [0; 12];
             read_exact(line, &mut head)?;
             let head = Head::from_bytes(head)?;
+            if head.kind == PING && head.marks & NEW != 0 {
+                self.send(PING, WELCOME, 0, head.length, &[]);
+            }
             if head.kind > MORE {
-                continue; // we will need the other kinds in chapter 8
+                continue;
             }
             if head.marks & NEW != 0 {
                 let _ = tell.send(self.strand(head.who)?);
@@ -352,6 +384,17 @@ mod tests {
         let mut all = vec![0; 1_000_000];
         read_exact(&slow2, &mut all).unwrap();
         assert!(all.iter().all(|&b| b == 1));
+    }
+
+    #[test]
+    fn a_ping_comes_back() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _rope = Rope::new(Arc::new(listener.accept().unwrap().0), 2);
+        Line::write_all(&a, &[0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 77]).unwrap();
+        let mut slip = [0; 12];
+        read_exact(&a, &mut slip).unwrap();
+        assert_eq!(slip, [0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 77]);
     }
 
     #[test]

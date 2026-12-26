@@ -6,7 +6,7 @@ use std::thread;
 
 use crate::line::{Line, join};
 use crate::rope::Rope;
-use crate::{http, note, rope};
+use crate::{http, note, rope, secret};
 
 /// Every laptop that is on the line, by its name.
 #[derive(Default)]
@@ -41,20 +41,40 @@ impl Desk {
         if !good_name(&name) {
             return note::write(&line, "please use a to z, 0 to 9 and -");
         }
-        let mut laptops = self.laptops.lock().unwrap();
-        if laptops.contains_key(&name) {
-            return note::write(&line, "this name is taken");
+        let riddle = secret::riddle()?;
+        note::write(&line, &format!("riddle {riddle}"))?;
+        let answer = note::read(&line)?;
+        // whoever has no secret here gets a riddle all the same
+        let known = secret::find(&name)?.unwrap_or(secret::riddle()?);
+        let right = secret::solve(&known, &format!("{name} {riddle}"));
+        if !secret::same(&answer, &right) {
+            println!("server: somebody tried to be {name}");
+            return note::write(&line, "wrong secret");
         }
         note::write(&line, "ok")?;
+
         let (rope, news) = Rope::new(Arc::new(line), 2);
-        laptops.insert(name.clone(), rope);
-        drop(laptops);
+        let old = self
+            .laptops
+            .lock()
+            .unwrap()
+            .insert(name.clone(), rope.clone());
+        if let Some(old) = old {
+            println!("server: {name} has called again");
+            old.hang_up();
+        }
         println!("server: http://{name}.localhost:7600 is open");
 
         // a laptop announces no visitors, so this waits until the rope breaks
         for _ in news {}
-        self.laptops.lock().unwrap().remove(&name);
-        println!("server: {name} is gone");
+        let mut laptops = self.laptops.lock().unwrap();
+        if laptops
+            .get(&name)
+            .is_some_and(|now| Arc::ptr_eq(now, &rope))
+        {
+            laptops.remove(&name);
+            println!("server: {name} is gone");
+        }
         Ok(())
     }
 

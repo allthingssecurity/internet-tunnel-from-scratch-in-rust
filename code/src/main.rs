@@ -1,4 +1,5 @@
 mod diary;
+mod fingerprint;
 mod http;
 mod laptop;
 mod line;
@@ -6,6 +7,7 @@ mod note;
 mod page;
 mod road;
 mod rope;
+mod secret;
 mod server;
 
 fn main() {
@@ -15,11 +17,13 @@ fn main() {
         ["page"] => page::serve(7500, page::LUNCH),
         ["page", "garden"] => page::serve(7501, page::GARDEN),
         ["server"] => server::run(),
-        ["laptop", name, page] => laptop::run(name, page, 7400),
-        ["laptop", name, page, "via", "road"] => laptop::run(name, page, 7399),
+        ["laptop", name, page, more @ ..] => laptop::run(name, page, more),
+        ["secret", name] => secret::make(name),
         ["road", ms] => road::run(ms),
         _ => {
-            println!("tokri, a basket on a rope. Try: page, server or laptop");
+            println!(
+                "tokri, a basket on a rope. Try: page, server, secret or laptop"
+            );
             Ok(())
         }
     };

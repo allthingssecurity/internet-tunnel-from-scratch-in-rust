@@ -94,6 +94,7 @@ impl Visitor {
 }
 
 pub struct Rope {
+    line: Arc<dyn Line>,
     /// Slips on their way to the thread that writes.
     out: Sender<Vec<u8>>,
     /// None as soon as the rope is broken.
@@ -112,6 +113,7 @@ impl Rope {
     ) -> (Arc<Rope>, Receiver<Strand>) {
         let (out, slips) = mpsc::channel::<Vec<u8>>();
         let rope = Arc::new(Rope {
+            line: line.clone(),
             out,
             visitors: Mutex::new(Some(HashMap::new())),
             next: Mutex::new(first),
@@ -147,6 +149,11 @@ impl Rope {
 
     pub fn is_broken(&self) -> bool {
         self.visitors.lock().unwrap().is_none()
+    }
+
+    /// Let go of the rope on purpose.
+    pub fn hang_up(&self) {
+        self.line.hang_up();
     }
 
     /// Announce a new visitor to the other side.

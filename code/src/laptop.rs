@@ -8,13 +8,47 @@ use std::time::{Duration, Instant};
 use crate::diary::Diary;
 use crate::line::{Line, join};
 use crate::rope::{self, Rope, Strand};
-use crate::{http, note};
+use crate::{http, note, secret};
+
+/// What the words on the command line ask for.
+struct Wish {
+    name: String,
+    /// The port of your page.
+    page: u16,
+    /// The port on which the server is called.
+    server: u16,
+    /// Name and password for the visitors, such as `meera:mango`.
+    ask: Option<String>,
+}
+
+impl Wish {
+    fn new(name: &str, page: &str, more: &[&str]) -> io::Result<Wish> {
+        let page = page.parse().map_err(|_| io::Error::other("which port?"))?;
+        let mut wish = Wish {
+            name: name.into(),
+            page,
+            server: 7400,
+            ask: None,
+        };
+        for two in more.chunks(2) {
+            match two {
+                ["via", "road"] => wish.server = 7399,
+                ["ask", who] => wish.ask = Some(who.to_string()),
+                _ => return Err(io::Error::other("I don't know this wish")),
+            }
+        }
+        Ok(wish)
+    }
+}
 
 /// Serve everybody who comes, and call again whenever the rope breaks.
-pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
-    let page = page.parse().map_err(|_| io::Error::other("which port?"))?;
+pub fn run(name: &str, page: &str, more: &[&str]) -> io::Result<()> {
+    let wish = Arc::new(Wish::new(name, page, more)?);
+    let secret = secret::find(name)?.ok_or_else(|| {
+        io::Error::other(format!("first run: cargo run -q -- secret {name}"))
+    })?;
     let diary = Arc::new(Diary::default());
-    let to_show = diary.clone();
+    let (to_show, page) = (diary.clone(), wish.page);
     thread::spawn(move || {
         if let Err(why) = to_show.serve(page) {
             println!("laptop: no diary: {why}");
@@ -23,13 +57,13 @@ pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
 
     let mut pause = 1;
     loop {
-        match call(name, port) {
+        match call(&wish, &secret) {
             Ok(news) => {
                 println!("laptop: http://{name}.localhost:7600 is open");
                 let start = Instant::now();
                 for strand in news {
-                    let diary = diary.clone();
-                    thread::spawn(move || serve(&strand, page, &diary));
+                    let (wish, diary) = (wish.clone(), diary.clone());
+                    thread::spawn(move || serve(&strand, &wish, &diary));
                 }
                 println!("laptop: the rope is broken");
                 if start.elapsed() > Duration::from_secs(60) {
@@ -44,12 +78,17 @@ pub fn run(name: &str, page: &str, port: u16) -> io::Result<()> {
     }
 }
 
-/// Call the server and ask for the name.
-fn call(name: &str, port: u16) -> io::Result<Receiver<Strand>> {
-    let line = TcpStream::connect(("127.0.0.1", port))?;
+/// Call the server, ask for the name, and solve the riddle.
+fn call(wish: &Wish, secret: &str) -> io::Result<Receiver<Strand>> {
+    let line = TcpStream::connect(("127.0.0.1", wish.server))?;
     rope::prepare(&line)?;
-    note::write(&line, name)?;
-    let said = note::read(&line)?;
+    note::write(&line, &wish.name)?;
+    let mut said = note::read(&line)?;
+    if let Some(riddle) = said.strip_prefix("riddle ") {
+        let riddle = format!("{} {riddle}", wish.name);
+        note::write(&line, &secret::solve(secret, &riddle))?;
+        said = note::read(&line)?;
+    }
     if said != "ok" {
         return Err(io::Error::other(said));
     }
@@ -62,15 +101,33 @@ fn a_little() -> Duration {
     Duration::from_nanos(now.subsec_nanos() as u64 / 2)
 }
 
-/// One visitor: connect the strand to the page, and write it down.
-fn serve(strand: &Strand, page: u16, diary: &Diary) -> io::Result<()> {
-    let Ok(page) = TcpStream::connect(("127.0.0.1", page)) else {
+/// One visitor: check the password, connect the strand to the page, and
+/// write everything down.
+fn serve(strand: &Strand, wish: &Wish, diary: &Diary) -> io::Result<()> {
+    let visitor = diary.note(strand);
+    let mut head = Vec::new();
+    if let Some(who) = &wish.ask {
+        head = http::read_head(&visitor)?;
+        let right = format!("Basic {}", secret::base64(who));
+        let given = http::field(&head, "authorization").unwrap_or_default();
+        if !secret::same(&given, &right) {
+            let more = "WWW-Authenticate: Basic realm=\"tokri\"\r\n";
+            let text = "Please tell me your name and the password.\n";
+            return say(&visitor, "401 Unauthorized", more, text);
+        }
+    }
+    let Ok(page) = TcpStream::connect(("127.0.0.1", wish.page)) else {
         let text = "The laptop is on the line, but its page is not running.\n";
-        let answer = http::answer("502 Bad Gateway", "", text);
-        strand.write_all(answer.as_bytes())?;
-        strand.finish();
-        return Ok(());
+        return say(&visitor, "502 Bad Gateway", "", text);
     };
-    join(&diary.note(strand), &page);
+    Line::write_all(&page, &head)?;
+    join(&visitor, &page);
+    Ok(())
+}
+
+/// Answer without the page.
+fn say(to: &dyn Line, status: &str, more: &str, text: &str) -> io::Result<()> {
+    to.write_all(http::answer(status, more, text).as_bytes())?;
+    to.finish();
     Ok(())
 }

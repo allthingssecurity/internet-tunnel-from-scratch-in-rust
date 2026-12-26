@@ -1,0 +1,52 @@
+//! A ready-made page at http://localhost:7500. It stands for whatever you have on your laptop.
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+const LUNCH: &str = include_str!("../web/lunch.html");
+
+pub fn serve() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:7500")?;
+    println!("your page is at http://localhost:7500");
+    for browser in listener.incoming().flatten() {
+        // a browser may open a second line and say nothing on it
+        std::thread::spawn(move || answer(&browser));
+    }
+    Ok(())
+}
+
+fn answer(mut browser: &TcpStream) -> io::Result<()> {
+    browser.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut lines = BufReader::new(browser).lines();
+    let Some(first) = lines.next().transpose()? else {
+        return Ok(());
+    };
+    while lines.next().transpose()?.is_some_and(|l| !l.is_empty()) {}
+    if first.starts_with("GET / ") {
+        println!("somebody is looking at your page");
+    }
+    browser.write_all(reply(&first).as_bytes())
+}
+
+fn reply(first: &str) -> String {
+    let (status, body) = match first.starts_with("GET / ") {
+        true => ("200 OK", LUNCH),
+        false => ("404 Not Found", "there is only one page here\n"),
+    };
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_page_and_nothing_else() {
+        assert!(reply("GET / HTTP/1.1").contains("Lunch on Friday"));
+        assert!(reply("GET /secret HTTP/1.1").starts_with("HTTP/1.1 404"));
+    }
+}

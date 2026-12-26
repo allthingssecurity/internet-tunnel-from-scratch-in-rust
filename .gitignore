@@ -1,0 +1,4 @@
+secrets.txt
+*.pem
+target/
+.DS_Store

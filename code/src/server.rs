@@ -1,8 +1,9 @@
 use std::io;
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use crate::line::join;
 use crate::rope::Rope;
 
 pub fn run() -> io::Result<()> {
@@ -15,22 +16,23 @@ pub fn run() -> io::Result<()> {
         s.spawn(|| {
             for (number, visitor) in (1..).zip(visitors.incoming().flatten()) {
                 println!("server: visitor {number} is here");
-                if let Some(rope) = &*current.lock().unwrap() {
-                    rope.tie(number, visitor);
+                if let Some(rope) = current.lock().unwrap().clone() {
+                    thread::spawn(move || serve(&visitor, &rope));
                 }
             }
         });
         for line in laptops.incoming().flatten() {
             println!("server: a laptop has called");
-            let Ok(rope) = Rope::new(line) else { continue };
-            *current.lock().unwrap() = Some(rope.clone());
-            s.spawn(move || {
-                while let Ok((who, bytes)) = rope.receive() {
-                    rope.deliver(who, &bytes);
-                }
-                println!("server: the laptop is gone");
-            });
+            let _ = line.set_nodelay(true);
+            let (rope, _) = Rope::new(Arc::new(line), 2);
+            *current.lock().unwrap() = Some(rope);
         }
     });
+    Ok(())
+}
+
+fn serve(visitor: &TcpStream, rope: &Arc<Rope>) -> io::Result<()> {
+    visitor.set_nodelay(true)?;
+    join(visitor, &rope.visitor()?);
     Ok(())
 }

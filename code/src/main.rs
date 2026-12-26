@@ -1,6 +1,8 @@
 mod copy;
 mod laptop;
+mod note;
 mod page;
+mod road;
 mod server;
 
 fn main() {
@@ -9,7 +11,9 @@ fn main() {
     let result = match words.as_slice() {
         ["page"] => page::serve(),
         ["server"] => server::run(),
-        ["laptop"] => laptop::run(),
+        ["laptop"] => laptop::run(7400),
+        ["laptop", "via", "road"] => laptop::run(7399),
+        ["road", ms] => road::run(ms),
         _ => {
             println!("tokri, a basket on a rope. Try: page, server or laptop");
             Ok(())

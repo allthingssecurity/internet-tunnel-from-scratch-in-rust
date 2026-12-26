@@ -3,6 +3,7 @@ mod fingerprint;
 mod http;
 mod laptop;
 mod line;
+mod lock;
 mod note;
 mod page;
 mod road;
@@ -16,7 +17,8 @@ fn main() {
     let result = match words.as_slice() {
         ["page"] => page::serve(7500, page::LUNCH),
         ["page", "garden"] => page::serve(7501, page::GARDEN),
-        ["server"] => server::run(),
+        ["server"] => server::run(false),
+        ["server", "show"] => server::run(true),
         ["laptop", name, page, more @ ..] => laptop::run(name, page, more),
         ["secret", name] => secret::make(name),
         ["road", ms] => road::run(ms),

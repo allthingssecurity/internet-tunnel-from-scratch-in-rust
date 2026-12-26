@@ -5,10 +5,13 @@ use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustls::ServerConfig;
+
 use crate::diary::Diary;
 use crate::line::{Line, join};
+use crate::lock::Locked;
 use crate::rope::{self, Rope, Strand};
-use crate::{http, note, secret};
+use crate::{http, lock, note, secret};
 
 /// What the words on the command line ask for.
 struct Wish {
@@ -19,6 +22,8 @@ struct Wish {
     server: u16,
     /// Name and password for the visitors, such as `meera:mango`.
     ask: Option<String>,
+    /// The paper for our own lock, if the server is not to read anything.
+    own_lock: Option<Arc<ServerConfig>>,
 }
 
 impl Wish {
@@ -29,11 +34,13 @@ impl Wish {
             page,
             server: 7400,
             ask: None,
+            own_lock: None,
         };
         for two in more.chunks(2) {
             match two {
                 ["via", "road"] => wish.server = 7399,
                 ["ask", who] => wish.ask = Some(who.to_string()),
+                ["own", "lock"] => wish.own_lock = Some(lock::paper("laptop")?),
                 _ => return Err(io::Error::other("I don't know this wish")),
             }
         }
@@ -59,11 +66,11 @@ pub fn run(name: &str, page: &str, more: &[&str]) -> io::Result<()> {
     loop {
         match call(&wish, &secret) {
             Ok(news) => {
-                println!("laptop: http://{name}.localhost:7600 is open");
+                println!("laptop: https://{name}.localhost:7643 is open");
                 let start = Instant::now();
                 for strand in news {
                     let (wish, diary) = (wish.clone(), diary.clone());
-                    thread::spawn(move || serve(&strand, &wish, &diary));
+                    thread::spawn(move || open(strand, &wish, &diary));
                 }
                 println!("laptop: the rope is broken");
                 if start.elapsed() > Duration::from_secs(60) {
@@ -82,7 +89,13 @@ pub fn run(name: &str, page: &str, more: &[&str]) -> io::Result<()> {
 fn call(wish: &Wish, secret: &str) -> io::Result<Receiver<Strand>> {
     let line = TcpStream::connect(("127.0.0.1", wish.server))?;
     rope::prepare(&line)?;
-    note::write(&line, &wish.name)?;
+    let line = Locked::caller(line, "localhost")?;
+    let own_lock = if wish.own_lock.is_some() {
+        " own-lock"
+    } else {
+        ""
+    };
+    note::write(&line, &format!("{}{own_lock}", wish.name))?;
     let mut said = note::read(&line)?;
     if let Some(riddle) = said.strip_prefix("riddle ") {
         let riddle = format!("{} {riddle}", wish.name);
@@ -101,9 +114,17 @@ fn a_little() -> Duration {
     Duration::from_nanos(now.subsec_nanos() as u64 / 2)
 }
 
+/// If the lock is ours, open it before anything else.
+fn open(strand: Strand, wish: &Wish, diary: &Diary) -> io::Result<()> {
+    match &wish.own_lock {
+        Some(paper) => serve(&Locked::called(strand, paper, &[])?, wish, diary),
+        None => serve(&strand, wish, diary),
+    }
+}
+
 /// One visitor: check the password, connect the strand to the page, and
 /// write everything down.
-fn serve(strand: &Strand, wish: &Wish, diary: &Diary) -> io::Result<()> {
+fn serve(strand: &dyn Line, wish: &Wish, diary: &Diary) -> io::Result<()> {
     let visitor = diary.note(strand);
     let mut head = Vec::new();
     if let Some(who) = &wish.ask {

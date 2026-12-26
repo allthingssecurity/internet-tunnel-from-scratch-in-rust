@@ -40,6 +40,16 @@ pub fn name_in(host: &str) -> Option<String> {
     host.strip_suffix(".localhost").map(str::to_string)
 }
 
+/// A browser that wants to show a page to a person, and has not seen our
+/// warning yet. Programs such as curl are let through.
+pub fn needs_warning(head: &[u8]) -> bool {
+    let wants = field(head, "accept").unwrap_or_default();
+    let cookies = field(head, "cookie").unwrap_or_default();
+    head.starts_with(b"GET ")
+        && wants.contains("text/html")
+        && !cookies.split("; ").any(|c| c == "tokri-seen=1")
+}
+
 /// A whole answer: status, more lines for the head, and the text.
 pub fn answer(status: &str, more: &str, text: &str) -> String {
     format!(
@@ -52,6 +62,16 @@ pub fn answer(status: &str, more: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_gets_the_warning() {
+        let browser = "GET / HTTP/1.1\r\nAccept: text/html,*/*\r\n";
+        let new = format!("{browser}\r\n");
+        let seen = format!("{browser}Cookie: a=b; tokri-seen=1\r\n\r\n");
+        assert!(needs_warning(new.as_bytes()));
+        assert!(!needs_warning(seen.as_bytes()));
+        assert!(!needs_warning(b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n"));
+    }
 
     #[test]
     fn who_is_meant() {

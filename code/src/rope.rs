@@ -151,6 +151,15 @@ impl Rope {
         self.visitors.lock().unwrap().is_none()
     }
 
+    /// How many visitors are on the rope at the moment.
+    pub fn visitors(&self) -> usize {
+        self.visitors
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, HashMap::len)
+    }
+
     /// Let go of the rope on purpose.
     pub fn hang_up(&self) {
         self.line.hang_up();

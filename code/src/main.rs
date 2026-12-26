@@ -1,3 +1,4 @@
+mod crowd;
 mod diary;
 mod fingerprint;
 mod http;
@@ -20,6 +21,7 @@ fn main() {
         ["server"] => server::run(false),
         ["server", "show"] => server::run(true),
         ["laptop", name, page, more @ ..] => laptop::run(name, page, more),
+        ["crowd", many] => crowd::run(many),
         ["secret", name] => secret::make(name),
         ["road", ms] => road::run(ms),
         _ => {

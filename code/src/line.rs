@@ -28,6 +28,22 @@ impl Line for TcpStream {
     }
 }
 
+/// Whoever has only borrowed a line may use it like the owner.
+impl<T: Line> Line for &T {
+    fn read(&self, into: &mut [u8]) -> io::Result<usize> {
+        (**self).read(into)
+    }
+    fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        (**self).write_all(bytes)
+    }
+    fn finish(&self) {
+        (**self).finish();
+    }
+    fn hang_up(&self) {
+        (**self).hang_up();
+    }
+}
+
 /// Fill the whole of `into`, however many pieces it takes.
 pub fn read_exact(line: &dyn Line, into: &mut [u8]) -> io::Result<()> {
     let mut have = 0;

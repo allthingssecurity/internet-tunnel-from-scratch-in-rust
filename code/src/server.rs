@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use rustls::ServerConfig;
 
@@ -11,7 +12,15 @@ use crate::lock::Locked;
 use crate::rope::Rope;
 use crate::{http, lock, note, rope, secret};
 
+/// So many callers may stand at the door without having said for whom.
+const AT_THE_DOOR: usize = 100;
+/// So long may a caller be silent before saying it.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// So many visitors may one laptop have at the same time.
+const ON_ONE_ROPE: usize = 50;
+
 struct Desk {
+    door: Mutex<VecDeque<Arc<TcpStream>>>,
     /// Every laptop that is on the line, by its name.
     laptops: Mutex<HashMap<String, Laptop>>,
     paper: Arc<ServerConfig>,
@@ -33,21 +42,33 @@ pub fn run(show: bool) -> io::Result<()> {
     println!("server: open for laptops and visitors");
 
     let desk = Desk {
+        door: Mutex::default(),
         laptops: Mutex::default(),
         paper,
         show,
     };
     thread::scope(|s| {
         s.spawn(|| {
-            for visitor in visitors.incoming().flatten() {
+            for visitor in arrivals(&visitors) {
                 s.spawn(|| desk.visitor(visitor));
             }
         });
-        for line in laptops.incoming().flatten() {
+        for line in arrivals(&laptops) {
             s.spawn(|| desk.laptop(line));
         }
     });
     Ok(())
+}
+
+/// Everybody who comes. When the computer has no room for another line, we
+/// wait a moment instead of asking again at once.
+fn arrivals(at: &TcpListener) -> impl Iterator<Item = TcpStream> {
+    at.incoming().filter_map(|who| {
+        if who.is_err() {
+            thread::sleep(Duration::from_millis(100));
+        }
+        who.ok()
+    })
 }
 
 impl Desk {
@@ -100,40 +121,77 @@ impl Desk {
         Ok(())
     }
 
-    /// A visitor comes. The first words of the call say to whom.
+    /// A visitor comes and stands at the door until we know for whom.
     fn visitor(&self, visitor: TcpStream) -> io::Result<()> {
         visitor.set_nodelay(true)?;
-        let (host, heard) = lock::wanted(&visitor)?;
+        visitor.set_read_timeout(Some(PATIENCE))?;
+        let visitor = Arc::new(visitor);
+        let mut door = self.door.lock().unwrap();
+        door.push_back(visitor.clone());
+        if door.len() > AT_THE_DOOR {
+            // the one who has been silent for the longest time has to go
+            door.pop_front().inspect(|oldest| oldest.hang_up());
+        }
+        drop(door);
+        let wanted = lock::wanted(&*visitor);
+        let mut door = self.door.lock().unwrap();
+        door.retain(|other| !Arc::ptr_eq(other, &visitor));
+        drop(door);
+
+        let (host, heard) = wanted?;
         let name = http::name_in(&host.unwrap_or_default());
-        let name = name.unwrap_or_default();
-        let laptop = self.laptops.lock().unwrap().get(&name).cloned();
-        if let Some(Laptop {
-            rope,
-            own_lock: true,
-        }) = laptop
+        self.let_in(&visitor, &name.unwrap_or_default(), &heard)
+    }
+
+    /// We know the name now, and connect the visitor to the laptop.
+    fn let_in(
+        &self,
+        visitor: &TcpStream,
+        name: &str,
+        heard: &[u8],
+    ) -> io::Result<()> {
+        let laptop = self.laptops.lock().unwrap().get(name).cloned();
+        let full = laptop
+            .as_ref()
+            .is_some_and(|l| l.rope.visitors() >= ON_ONE_ROPE);
+        if let Some(l) = &laptop
+            && l.own_lock
+            && !full
         {
             println!("server: a visitor for {name}, I can't read what it says");
-            self.show(&heard);
-            let strand = rope.visitor()?;
-            strand.write_all(&heard)?;
-            join(&visitor, &strand);
+            self.show(heard);
+            visitor.set_read_timeout(None)?;
+            let strand = l.rope.visitor()?;
+            strand.write_all(heard)?;
+            join(visitor, &strand);
             return Ok(());
         }
 
-        let visitor = Locked::called(visitor, &self.paper, &heard)?;
-        let head = http::read_head(&visitor)?;
+        let locked = Locked::called(visitor, &self.paper, heard)?;
+        let head = http::read_head(&locked)?;
+        visitor.set_read_timeout(None)?;
+        let refuse = |status, text| {
+            let more = "Cache-Control: no-store\r\n";
+            locked.write_all(http::answer(status, more, text).as_bytes())?;
+            locked.finish();
+            Ok(())
+        };
         let Some(laptop) = laptop else {
             let text = "No laptop with this name is on the line.\n";
-            let answer = http::answer("404 Not Found", "", text);
-            visitor.write_all(answer.as_bytes())?;
-            visitor.finish();
-            return Ok(());
+            return refuse("404 Not Found", text);
         };
+        if full {
+            let text = "Too many visitors. Please try again.\n";
+            return refuse("503 Service Unavailable", text);
+        }
+        if http::needs_warning(&head) {
+            return refuse("200 OK", include_str!("../web/warning.html"));
+        }
         println!("server: a visitor for {name}");
         self.show(&head);
         let strand = laptop.rope.visitor()?;
         strand.write_all(&head)?;
-        join(&visitor, &strand);
+        join(&locked, &strand);
         Ok(())
     }
 
